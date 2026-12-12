@@ -21,7 +21,8 @@ import {
     Tag,
     Ticket,
     LayoutGrid,
-    ZoomIn
+    ZoomIn,
+    Copy
 } from 'lucide-react';
 import { useProductStore, normalizeProduct } from '../../../../shared/store/productStore';
 import { useCart } from '../../context/CartContext';
@@ -176,12 +177,13 @@ const ProductDetailsPage = () => {
         return resolveVariantPrice(product, selectedSize ? { size: selectedSize } : null, basePrice);
     }, [product, selectedSize]);
 
+    // Show every available coupon. Ones whose minimum order is above this item's
+    // price stay visible (with an "add ₹X more" hint) so shoppers on cheaper items
+    // still see the offer; coupons usable on this item alone come first.
     const applicableCoupons = useMemo(() => {
         const price = Number(currentPrice || 0);
-        return (promoCodes || []).filter((promo) => {
-            if (price <= 0) return true;
-            return Number(promo.minOrderValue || 0) <= price;
-        });
+        const shortBy = (promo) => Math.max(0, Number(promo.minOrderValue || 0) - price);
+        return [...(promoCodes || [])].sort((a, b) => shortBy(a) - shortBy(b));
     }, [promoCodes, currentPrice]);
 
     const getSizeStock = (size) => getVariantSizeStock(product, size);
@@ -655,13 +657,19 @@ const ProductDetailsPage = () => {
 
                         {/* Promo Codes / Available Offers */}
                         {applicableCoupons.length > 0 && (
-                            <div className="mb-6 md:mb-10 animate-fadeIn overflow-hidden">
-                                <div className="flex items-center justify-between mb-3 md:mb-5">
-                                    <h3 className="text-[12px] font-bold uppercase text-black flex items-center gap-2">
-                                        Available Offers <Ticket size={14} className="text-emerald-500" />
+                            <div className="mb-6 md:mb-10 animate-fadeIn">
+                                <div className="flex items-center justify-between mb-3 md:mb-4">
+                                    <h3 className="text-[12px] font-bold uppercase tracking-wide text-black flex items-center gap-2">
+                                        <Ticket size={15} className="text-emerald-600" />
+                                        Available Offers
                                     </h3>
+                                    {applicableCoupons.length > 1 && (
+                                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wide">
+                                            {applicableCoupons.length} offers
+                                        </span>
+                                    )}
                                 </div>
-                                <div className="flex gap-4 overflow-x-auto pb-4 hide-scrollbar snap-x -mx-4 px-4 sm:mx-0 sm:px-0">
+                                <div className="flex gap-3 overflow-x-auto pb-2 hide-scrollbar snap-x -mx-4 px-4 sm:mx-0 sm:px-0">
                                     {applicableCoupons.map((promo) => {
                                         const price = Number(currentPrice || 0);
                                         let saveAmt = 0;
@@ -672,60 +680,82 @@ const ProductDetailsPage = () => {
                                             saveAmt = Math.min(price || Number(promo.value || 0), Number(promo.value || 0));
                                         }
                                         const minOrder = Number(promo.minOrderValue || 0);
+                                        const addMore = price > 0 && minOrder > price ? Math.ceil(minOrder - price) : 0;
+                                        if (addMore > 0) saveAmt = 0;
+                                        const progress = minOrder > 0 ? Math.min(100, Math.round((price / minOrder) * 100)) : 100;
+                                        const isCopied = copiedCode === promo.code;
+                                        const headline = promo.type === 'freeship'
+                                            ? { big: 'FREE', small: 'Delivery' }
+                                            : promo.type === 'percentage'
+                                                ? { big: `${promo.value}%`, small: 'Off' }
+                                                : { big: `₹${promo.value}`, small: 'Off' };
+                                        const terms = [
+                                            minOrder > 0 ? `Min. order ₹${minOrder}` : 'No minimum order',
+                                            promo.type === 'percentage' && promo.maxDiscount ? `Max ₹${promo.maxDiscount} off` : null,
+                                        ].filter(Boolean).join(' · ');
                                         return (
-                                        <div
-                                            key={promo._id || promo.id || promo.code}
-                                            className="min-w-[240px] bg-gray-50 border border-gray-200 rounded-[24px] p-5 snap-start relative overflow-hidden group hover:shadow-xl transition-all duration-500 border-l-4 border-l-[#D4AF37]"
-                                        >
-                                            {/* Decorative Background Element */}
-                                            <div className="absolute -right-4 -bottom-4 w-20 h-20 bg-black/10 rounded-full group-hover:scale-150 transition-transform duration-700 -z-0" />
-
-                                            <div className="relative z-10">
-                                                <div className="flex items-center gap-2 mb-2.5">
-                                                    <Tag size={12} className="text-black" />
-                                                    <span className="text-[10px] font-bold text-emerald-700 uppercase">
-                                                        {promo.type === 'freeship'
-                                                            ? 'Free Delivery'
-                                                            : promo.type === 'percentage'
-                                                                ? `${promo.value}% OFF${saveAmt > 0 ? ` · Save ₹${Math.round(saveAmt)}` : ''}`
-                                                                : `₹${promo.value} OFF`}
-                                                    </span>
+                                            <div
+                                                key={promo._id || promo.id || promo.code}
+                                                className="snap-start shrink-0 w-[300px] sm:w-[340px] flex rounded-2xl bg-white border border-gray-200 shadow-[0_2px_12px_rgba(0,0,0,0.05)] hover:shadow-[0_8px_24px_rgba(0,0,0,0.08)] transition-shadow duration-300"
+                                            >
+                                                {/* Discount stub */}
+                                                <div className="w-[88px] shrink-0 rounded-l-2xl bg-gradient-to-br from-gray-900 to-black text-white flex flex-col items-center justify-center px-2 py-4">
+                                                    <span className="text-[26px] leading-none font-extrabold tracking-tight">{headline.big}</span>
+                                                    <span className="mt-1 text-[10px] font-bold uppercase tracking-[0.2em] text-[#D4AF37]">{headline.small}</span>
                                                 </div>
 
-                                                <h4 className="text-[16px] font-bold text-gray-900 mb-1 flex items-center gap-2">
-                                                    {promo.code}
-                                                    {promo.isFirstOrderOnly && (
-                                                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">1st Order</span>
-                                                    )}
-                                                </h4>
+                                                {/* Perforation with notches */}
+                                                <div className="relative w-0 border-l-2 border-dashed border-gray-200 my-3">
+                                                    <span className="absolute -top-[19px] -left-[9px] w-4 h-4 rounded-full bg-white border border-gray-200" />
+                                                    <span className="absolute -bottom-[19px] -left-[9px] w-4 h-4 rounded-full bg-white border border-gray-200" />
+                                                </div>
 
-                                                <p className="text-[11px] font-bold text-gray-500 mb-4 line-clamp-1">
-                                                    {minOrder > 0 ? `Valid on orders above ₹${minOrder}` : 'No minimum order'}
-                                                    {promo.type === 'percentage' && promo.maxDiscount ? ` · Up to ₹${promo.maxDiscount}` : ''}
-                                                </p>
+                                                {/* Details */}
+                                                <div className="flex-1 min-w-0 p-4 flex flex-col gap-2.5">
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                                            <span className="font-mono text-[13px] font-bold tracking-wider text-gray-900 px-2 py-0.5 rounded-md border border-dashed border-gray-400 bg-gray-50">
+                                                                {promo.code}
+                                                            </span>
+                                                            {promo.isFirstOrderOnly && (
+                                                                <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100">
+                                                                    1st order
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => copyCode(promo.code)}
+                                                            aria-label={`Copy coupon code ${promo.code}`}
+                                                            className={`shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wide transition-colors ${isCopied
+                                                                ? 'bg-emerald-600 text-white'
+                                                                : 'bg-black text-white hover:bg-gray-800'
+                                                                }`}
+                                                        >
+                                                            {isCopied ? <Check size={11} strokeWidth={3} /> : <Copy size={11} strokeWidth={2.5} />}
+                                                            {isCopied ? 'Copied' : 'Copy'}
+                                                        </button>
+                                                    </div>
 
-                                                <button
-                                                    onClick={() => copyCode(promo.code)}
-                                                    className={`w-full py-2.5 rounded-xl text-[10px] font-bold uppercase transition-all flex items-center justify-center gap-2 ${copiedCode === promo.code
-                                                        ? 'bg-black text-white border-black'
-                                                        : 'bg-gray-100 text-gray-900 hover:bg-gray-200 shadow-lg'
-                                                        }`}
-                                                >
-                                                    {copiedCode === promo.code ? (
-                                                        <>
-                                                            <Check size={12} strokeWidth={4} />
-                                                            Copied!
-                                                        </>
+                                                    {addMore > 0 ? (
+                                                        <div>
+                                                            <p className="text-[12px] font-bold text-gray-900">
+                                                                Add <span className="text-amber-600">₹{addMore}</span> more to unlock
+                                                            </p>
+                                                            <div className="mt-1.5 h-1.5 w-full rounded-full bg-gray-100 overflow-hidden">
+                                                                <div className="h-full rounded-full bg-gradient-to-r from-amber-400 to-amber-500" style={{ width: `${progress}%` }} />
+                                                            </div>
+                                                        </div>
                                                     ) : (
-                                                        'Copy Code'
+                                                        <p className="text-[12px] font-bold text-emerald-700 flex items-center gap-1.5">
+                                                            <CheckCircle2 size={13} />
+                                                            {saveAmt > 0 ? `Save ₹${Math.round(saveAmt)} on this item` : 'Applicable on this item'}
+                                                        </p>
                                                     )}
-                                                </button>
-                                            </div>
 
-                                            {/* Ticket Holes */}
-                                            <div className="absolute top-1/2 -left-2 w-4 h-4 bg-white rounded-full border border-gray-200 -translate-y-1/2" />
-                                            <div className="absolute top-1/2 -right-2 w-4 h-4 bg-white rounded-full border border-gray-200 -translate-y-1/2" />
-                                        </div>
+                                                    <p className="text-[10px] font-medium text-gray-500 mt-auto">{terms}</p>
+                                                </div>
+                                            </div>
                                         );
                                     })}
                                 </div>
