@@ -12,6 +12,7 @@ import { useUserLocation } from '../../context/LocationContext';
 import ProductCard from '../../components/ProductCard/ProductCard';
 import ProductSkeleton from '../../components/ProductCard/ProductSkeleton';
 import { useCategoryStore } from '../../../../shared/store/categoryStore';
+import { getVariantSizeStock } from '../../../../shared/utils/variant';
 
 const ProductsPage = () => {
     const { products, isLoading, fetchError, fetchPublicProducts } = useProductStore();
@@ -145,7 +146,10 @@ const ProductsPage = () => {
 
     // Re-derive filter options whenever products change (works without admin localStorage data)
     useEffect(() => {
-        if (!products || products.length === 0) return;
+        if (!products || products.length === 0) {
+            setFilterOptions({ sizes: [], fabrics: [], patterns: [], fits: [] });
+            return;
+        }
 
         const sizesSet = new Set();
         const fabricsSet = new Set();
@@ -289,12 +293,9 @@ const ProductsPage = () => {
             result = result.filter(p => selectedSubCategories.includes(p.categoryId?.name) || selectedSubCategories.includes(p.subCategory));
         }
 
-        // 6. Size Filter — variants.sizes is the correct field per Product model schema
+        // 6. Size Filter — size must exist on the product and actually be in stock (> 0)
         if (selectedSizes.length > 0) {
-            result = result.filter(p => {
-                const productSizes = p.variants?.sizes || p.sizes || [];
-                return selectedSizes.some(s => productSizes.includes(s));
-            });
+            result = result.filter(p => selectedSizes.some(s => getVariantSizeStock(p, s) > 0));
         }
 
         // 7. Fabric/Material Filter — variants.materials is the correct field per Product model schema

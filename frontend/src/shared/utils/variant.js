@@ -20,6 +20,85 @@ const toPriceEntries = (prices) => {
   return [];
 };
 
+const getProductSizesList = (product) => {
+  const fromVariants = Array.isArray(product?.variants?.sizes) ? product.variants.sizes : [];
+  const fromTop = Array.isArray(product?.sizes) ? product.sizes : [];
+  const attrs = product?.variants?.attributes || product?.attributes || [];
+  const fromAttrs = [];
+  for (const attr of attrs) {
+    if (String(attr?.name || "").toLowerCase().includes("size") && Array.isArray(attr?.values)) {
+      fromAttrs.push(...attr.values);
+    }
+  }
+  return [...fromVariants, ...fromTop, ...fromAttrs]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean);
+};
+
+/**
+ * Available stock units for `size` on `product`.
+ * Returns 0 when the product is out of stock, does not carry `size`, or the
+ * size bucket in `variants.stockMap` is 0 / missing (when stockMap is non-empty).
+ */
+export const getVariantSizeStock = (product, size) => {
+  if (!product || product.stock === "out_of_stock") return 0;
+  const productQty = Number(product.stockQuantity ?? 0);
+  if (!Number.isFinite(productQty) || productQty <= 0) return 0;
+
+  const target = normalizeVariantPart(size);
+  if (!target) return productQty;
+
+  const productSizes = getProductSizesList(product);
+  if (!productSizes.some((s) => normalizeVariantPart(s) === target)) return 0;
+
+  const stockEntries = toPriceEntries(product?.variants?.stockMap);
+  if (stockEntries.length === 0) return productQty;
+
+  const raw = String(size || "").trim();
+  const signature = getVariantSignature({ size });
+  const candidates = [
+    signature,
+    `${target}|`,
+    `${raw}|`,
+    `size=${target}`,
+    `size=${raw}`,
+    target,
+    raw,
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    const exact = stockEntries.find(([k]) => String(k).trim() === candidate);
+    const hit = exact || stockEntries.find(([k]) => normalizeVariantPart(k) === normalizeVariantPart(candidate));
+    if (hit) {
+      const qty = Number(hit[1]);
+      return Number.isFinite(qty) && qty > 0 ? Math.min(productQty, qty) : 0;
+    }
+  }
+
+  // Multi-axis keys such as "size=s|color=red" or legacy "s|red": size is in stock if any matching bucket has stock > 0.
+  const axisMatches = stockEntries.filter(([k]) => {
+    const rawKey = String(k || "").trim();
+    if (
+      rawKey
+        .split("|")
+        .some((part) => normalizeVariantPart(part) === `size=${target}`)
+    ) {
+      return true;
+    }
+    if (rawKey.includes("|") && !rawKey.includes("=")) {
+      const [firstPart] = rawKey.split("|");
+      return normalizeVariantPart(firstPart) === target;
+    }
+    return false;
+  });
+  if (axisMatches.length > 0) {
+    const maxAxisQty = Math.max(0, ...axisMatches.map(([, v]) => Number(v) || 0));
+    return Math.min(productQty, maxAxisQty);
+  }
+
+  return 0;
+};
+
 /**
  * Price of `product` in the selected variant - the variant's own price when one is set,
  * otherwise `basePrice` (defaults to product.price). Mirrors resolveVariantPrice /

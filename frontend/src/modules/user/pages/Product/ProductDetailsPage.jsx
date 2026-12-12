@@ -30,7 +30,7 @@ import LocationModal from '../../components/Header/LocationModal';
 import { useUserLocation } from '../../context/LocationContext';
 import { useAuth } from '../../context/AuthContext';
 import LoginModal from '../../components/Modals/LoginModal';
-import { getVariantSignature, resolveVariantPrice } from '../../../../shared/utils/variant';
+import { getVariantSignature, getVariantSizeStock, resolveVariantPrice } from '../../../../shared/utils/variant';
 import ProductReviews from '../../components/Product/ProductReviews';
 import ProductCard from '../../components/ProductCard/ProductCard';
 import ImageZoomViewer from '../../components/Product/ImageZoomViewer';
@@ -116,16 +116,17 @@ const ProductDetailsPage = () => {
     }, [product]);
 
     useEffect(() => {
-        const savedCodes = localStorage.getItem('admin-promocodes');
-        if (savedCodes) {
-            const parsedCodes = JSON.parse(savedCodes);
-            const now = new Date();
-            const activeCodes = parsedCodes.filter(code =>
-                code.status === 'active' &&
-                new Date(code.endDate) > now
-            );
-            setPromoCodes(activeCodes);
-        }
+        let cancelled = false;
+        api.get('/coupons/available', { silent: true })
+            .then((res) => {
+                const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
+                const usable = list.filter((c) => !(c.usageLimit > 0 && c.usedCount >= c.usageLimit));
+                if (!cancelled) setPromoCodes(usable);
+            })
+            .catch(() => {
+                if (!cancelled) setPromoCodes([]);
+            });
+        return () => { cancelled = true; };
     }, []);
 
     useEffect(() => {
@@ -175,36 +176,15 @@ const ProductDetailsPage = () => {
         return resolveVariantPrice(product, selectedSize ? { size: selectedSize } : null, basePrice);
     }, [product, selectedSize]);
 
-    const getSizeStock = (size) => {
-        if (!product) return 0;
-        if (product.variants?.stockMap && Object.keys(product.variants.stockMap).length > 0) {
-            const signature = getVariantSignature({ size });
-            const entries = Object.entries(product.variants.stockMap || {});
-            
-            let match = entries.find(([k]) => String(k).trim() === signature);
-            if (!match && signature) {
-                match = entries.find(([k]) => String(k).trim().toLowerCase() === signature.toLowerCase());
-            }
-            
-            if (match) {
-                return Number(match[1]);
-            }
+    const applicableCoupons = useMemo(() => {
+        const price = Number(currentPrice || 0);
+        return (promoCodes || []).filter((promo) => {
+            if (price <= 0) return true;
+            return Number(promo.minOrderValue || 0) <= price;
+        });
+    }, [promoCodes, currentPrice]);
 
-            const keys = [
-                `${String(size || "").toLowerCase()}|`,
-                `${String(size || "")}|`,
-                `size=${String(size || "").toLowerCase()}`,
-                `size=${String(size || "")}`
-            ];
-            for (const k of keys) {
-                const variantStock = product.variants.stockMap[k];
-                if (variantStock !== undefined) return Number(variantStock);
-            }
-            // Fix: If a size is not in stockMap, it has 0 stock. Do not fall back to total stock.
-            return 0;
-        }
-        return Number(product.stockQuantity || 0);
-    };
+    const getSizeStock = (size) => getVariantSizeStock(product, size);
 
     const currentStock = useMemo(() => {
         if (!product) return 0;
@@ -674,41 +654,59 @@ const ProductDetailsPage = () => {
                         </div>
 
                         {/* Promo Codes / Available Offers */}
-                        {promoCodes.length > 0 && (
-                            <div className="mb-10 animate-fadeIn overflow-hidden">
-                                <div className="flex items-center justify-between mb-5">
-                                    <h3 className="text-[12px] font-bold uppercase  text-black flex items-center gap-2">
+                        {applicableCoupons.length > 0 && (
+                            <div className="mb-6 md:mb-10 animate-fadeIn overflow-hidden">
+                                <div className="flex items-center justify-between mb-3 md:mb-5">
+                                    <h3 className="text-[12px] font-bold uppercase text-black flex items-center gap-2">
                                         Available Offers <Ticket size={14} className="text-emerald-500" />
                                     </h3>
                                 </div>
                                 <div className="flex gap-4 overflow-x-auto pb-4 hide-scrollbar snap-x -mx-4 px-4 sm:mx-0 sm:px-0">
-                                    {promoCodes.map((promo) => (
+                                    {applicableCoupons.map((promo) => {
+                                        const price = Number(currentPrice || 0);
+                                        let saveAmt = 0;
+                                        if (promo.type === 'percentage' && price > 0) {
+                                            const raw = (price * Number(promo.value || 0)) / 100;
+                                            saveAmt = promo.maxDiscount > 0 ? Math.min(raw, Number(promo.maxDiscount)) : raw;
+                                        } else if (promo.type === 'fixed') {
+                                            saveAmt = Math.min(price || Number(promo.value || 0), Number(promo.value || 0));
+                                        }
+                                        const minOrder = Number(promo.minOrderValue || 0);
+                                        return (
                                         <div
-                                            key={promo.id}
+                                            key={promo._id || promo.id || promo.code}
                                             className="min-w-[240px] bg-gray-50 border border-gray-200 rounded-[24px] p-5 snap-start relative overflow-hidden group hover:shadow-xl transition-all duration-500 border-l-4 border-l-[#D4AF37]"
                                         >
                                             {/* Decorative Background Element */}
                                             <div className="absolute -right-4 -bottom-4 w-20 h-20 bg-black/10 rounded-full group-hover:scale-150 transition-transform duration-700 -z-0" />
 
                                             <div className="relative z-10">
-                                                <div className="flex items-center gap-2 mb-3">
+                                                <div className="flex items-center gap-2 mb-2.5">
                                                     <Tag size={12} className="text-black" />
-                                                    <span className="text-[10px] font-bold text-black uppercase ">
-                                                        {promo.type === 'percentage' ? `${promo.value}% Savings` : `₹${promo.value} Discount`}
+                                                    <span className="text-[10px] font-bold text-emerald-700 uppercase">
+                                                        {promo.type === 'freeship'
+                                                            ? 'Free Delivery'
+                                                            : promo.type === 'percentage'
+                                                                ? `${promo.value}% OFF${saveAmt > 0 ? ` · Save ₹${Math.round(saveAmt)}` : ''}`
+                                                                : `₹${promo.value} OFF`}
                                                     </span>
                                                 </div>
 
                                                 <h4 className="text-[16px] font-bold text-gray-900 mb-1 flex items-center gap-2">
                                                     {promo.code}
+                                                    {promo.isFirstOrderOnly && (
+                                                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">1st Order</span>
+                                                    )}
                                                 </h4>
 
                                                 <p className="text-[11px] font-bold text-gray-500 mb-4 line-clamp-1">
-                                                    Valid on orders above ₹{promo.minPurchase}
+                                                    {minOrder > 0 ? `Valid on orders above ₹${minOrder}` : 'No minimum order'}
+                                                    {promo.type === 'percentage' && promo.maxDiscount ? ` · Up to ₹${promo.maxDiscount}` : ''}
                                                 </p>
 
                                                 <button
                                                     onClick={() => copyCode(promo.code)}
-                                                    className={`w-full py-2.5 rounded-xl text-[10px] font-bold uppercase  transition-all flex items-center justify-center gap-2 ${copiedCode === promo.code
+                                                    className={`w-full py-2.5 rounded-xl text-[10px] font-bold uppercase transition-all flex items-center justify-center gap-2 ${copiedCode === promo.code
                                                         ? 'bg-black text-white border-black'
                                                         : 'bg-gray-100 text-gray-900 hover:bg-gray-200 shadow-lg'
                                                         }`}
@@ -728,7 +726,8 @@ const ProductDetailsPage = () => {
                                             <div className="absolute top-1/2 -left-2 w-4 h-4 bg-white rounded-full border border-gray-200 -translate-y-1/2" />
                                             <div className="absolute top-1/2 -right-2 w-4 h-4 bg-white rounded-full border border-gray-200 -translate-y-1/2" />
                                         </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
                             </div>
                         )}
